@@ -2,6 +2,8 @@ import unittest
 from datetime import date
 from unittest.mock import Mock, patch
 
+from requests.exceptions import HTTPError
+
 from scraper import (
     extract_assessed_value,
     extract_property_address,
@@ -34,6 +36,39 @@ class GazetteIssueTests(unittest.TestCase):
             "https://www.ontario.ca/document/ontario-gazette-volume-159-issue-45-november-7-2026/sale-land-tax-arrears-public-tender",
             "https://www.ontario.ca/document/ontario-gazette-volume-159-issue-44-october-31-2026/sale-land-tax-arrears-public-tender",
         ])
+
+    def test_skips_missing_tender_page_and_continues_with_next_issue(self):
+        search_response = Mock(content=b"""
+            <a href="/document/ontario-gazette-volume-159-issue-49-december-5-2026">Issue 49</a>
+            <a href="/document/ontario-gazette-volume-159-issue-50-december-12-2026">Issue 50</a>
+        """, raise_for_status=Mock())
+        missing_response = Mock(
+            status_code=404,
+            raise_for_status=Mock(
+                side_effect=HTTPError(response=Mock(status_code=404))
+            ),
+        )
+        tender_response = Mock(
+            content=b"""
+                <main>
+                  SALE OF LAND BY PUBLIC TENDER
+                  The Corporation of the Municipality of Test Town
+                  Take Notice that tenders are invited and will be received until
+                  3:00 p.m. local time on November 25, 2026
+                  Roll No. 12 34; 18 Forest Street; PIN 00001-0001 (LT)
+                  Minimum Tender Amount: $1,000.00
+                </main>
+            """,
+            raise_for_status=Mock(),
+        )
+
+        with patch(
+            "scraper.requests.get",
+            side_effect=[search_response, missing_response, tender_response],
+        ), patch("scraper.get_parcel_data_from_pin", return_value=(45.0, -80.0, None)):
+            listings = scrape_tax_sales(today=date(2026, 11, 6))
+
+        self.assertEqual([listing["pin"] for listing in listings], ["00001-0001"])
 
     def test_keeps_tenders_closing_today_or_later(self):
         today = date(2026, 11, 6)

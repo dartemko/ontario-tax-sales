@@ -219,7 +219,13 @@ def scrape_tax_sales(today=None):
     for issue_url in issue_urls:
         print(f"Fetching Gazette page: {issue_url}")
         response = requests.get(issue_url, headers=HEADERS, timeout=15)
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except requests.exceptions.HTTPError as error:
+            if error.response is None or error.response.status_code != 404:
+                raise
+            print(f"Skipping Gazette issue without a tender page: {issue_url}")
+            continue
         soup = BeautifulSoup(response.content, 'html.parser')
 
         main_area = soup.find('main') or soup.find('article') or soup.body
